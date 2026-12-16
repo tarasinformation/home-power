@@ -78,6 +78,7 @@ You need Node.js and accounts on [Convex](https://convex.dev) and [Vercel](https
 5. Official schedule (Kyiv): `node scripts/yasno-group.mjs "street" "house"` prints your group, then `npx convex env set --prod YASNO_GROUP 3.1`. Other regions: set `YASNO_REGION` and `YASNO_DSO`.
 6. Website: `npx vercel link`, `npx vercel env add VITE_CONVEX_URL production` (`https://<name>.convex.cloud`), `npx vercel --prod`.
 7. Your account: `npx convex env set --prod ALLOWED_EMAILS you@example.com`, sign up on the site, then `npx convex env remove --prod ALLOWED_EMAILS`. Without that variable nobody can sign up; e-mail is not verified, so do not keep it set longer than needed.
+   Instead of a password you can sign in with Google (free): in Google Cloud Console create an OAuth client of type "Web application" with the redirect URI `https://<name>.convex.site/api/auth/callback/google`, then set the Convex variables `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` and `GOOGLE_ALLOWED_EMAILS` (comma-separated e-mails; this one stays set, and without it nobody can sign in with Google).
 8. Firmware: in `firmware/` run `python3 make_secrets.py https://<name>.convex.site` (asks for Wi-Fi, the indicator address and the station serial), then `pio run -t upload` (over USB). Later versions can be sent [over Wi-Fi](#updates-over-wi-fi).
 
 ## Updates over Wi-Fi

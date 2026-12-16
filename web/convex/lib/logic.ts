@@ -680,3 +680,18 @@ export function emailAllowed(email: string, allowed: string | undefined): boolea
     .filter(Boolean);
   return list.includes(email.trim().toLowerCase());
 }
+
+/**
+ * Вхід через Google: пускає лише пошту, яку підтвердив сам Google і яка є в переліку
+ * GOOGLE_ALLOWED_EMAILS (через кому). Порожній або відсутній перелік не пускає нікого.
+ * Повертає null, якщо вхід заборонено. У базу йде тільки пошта: ім'я й фото з Google не зберігаються.
+ */
+export function googleProfile(
+  g: { sub?: unknown; email?: unknown; email_verified?: unknown },
+  allowed: string | undefined,
+): { id: string; email: string } | null {
+  const id = typeof g.sub === "string" ? g.sub : "";
+  const email = typeof g.email === "string" ? g.email.trim().toLowerCase() : "";
+  if (!id || !email || g.email_verified !== true) return null;
+  return emailAllowed(email, allowed) ? { id, email } : null;
+}

@@ -1,12 +1,36 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useAuthActions } from "@convex-dev/auth/react";
-import { Bolt } from "./Icons";
+import { Bolt, GoogleG } from "./Icons";
+
+/**
+ * Позначка «пішли на сторінку Google». Якщо після повернення сторінка входу відкрилась знову,
+ * вхід не відбувся: сервер причину не передає, тож показуємо загальне пояснення.
+ * Після вдалого входу позначку прибирає App.
+ */
+export const GOOGLE_PENDING = "google-sign-in";
 
 export function Login() {
   const { signIn } = useAuthActions();
   const [mode, setMode] = useState<"signIn" | "signUp">("signIn");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    sessionStorage.getItem(GOOGLE_PENDING) ? "Увійти через Google не вдалося. Можливо, цій пошті доступ не надано." : null,
+  );
+  useEffect(() => sessionStorage.removeItem(GOOGLE_PENDING), []);
+
+  async function onGoogle() {
+    setBusy(true);
+    setError(null);
+    sessionStorage.setItem(GOOGLE_PENDING, "1");
+    try {
+      // Сторінка переходить на accounts.google.com і повертається вже з кодом входу.
+      await signIn("google");
+    } catch {
+      sessionStorage.removeItem(GOOGLE_PENDING);
+      setError("Вхід через Google зараз недоступний.");
+      setBusy(false);
+    }
+  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -39,6 +63,13 @@ export function Login() {
         <Bolt size={30} />
       </span>
       <h1 className="login-title">Світло вдома</h1>
+      <button type="button" className="google" onClick={onGoogle} disabled={busy}>
+        <GoogleG size={20} />
+        Увійти через Google
+      </button>
+      <p className="or" aria-hidden="true">
+        або
+      </p>
       <form onSubmit={onSubmit}>
         <label>
           Пошта

@@ -76,6 +76,7 @@
 5. Офіційний графік (Київ): `node scripts/yasno-group.mjs "вулиця" "будинок"` покаже чергу, потім `npx convex env set --prod YASNO_GROUP 3.1`. Інший регіон: змінні `YASNO_REGION` і `YASNO_DSO`.
 6. Сайт: `npx vercel link`, `npx vercel env add VITE_CONVEX_URL production` (адреса `https://<назва>.convex.cloud`), `npx vercel --prod`.
 7. Обліковий запис: `npx convex env set --prod ALLOWED_EMAILS ваша@пошта`, зареєструйтеся на сайті, потім `npx convex env remove --prod ALLOWED_EMAILS`. Без цієї змінної ніхто не зареєструється; пошта не підтверджується листом, тож не тримайте її довше, ніж треба.
+   Замість пароля можна входити через Google (безкоштовно): у Google Cloud Console створіть клієнт OAuth типу «Web application» з адресою перенаправлення `https://<назва>.convex.site/api/auth/callback/google`, задайте на Convex змінні `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` і `GOOGLE_ALLOWED_EMAILS` (перелік пошт через кому; ця змінна постійна, без неї через Google не увійде ніхто).
 8. Прошивка: у `firmware/` запустіть `python3 make_secrets.py https://<назва>.convex.site` (запитає Wi-Fi, адресу індикатора й номер станції), потім `pio run -t upload` (кабелем). Наступні версії можна надсилати [по Wi-Fi](#оновлення-по-wi-fi).
 
 ## Оновлення по Wi-Fi

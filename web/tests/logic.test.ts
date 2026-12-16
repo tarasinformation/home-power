@@ -12,6 +12,7 @@ import {
   dayStart,
   dur,
   emailAllowed,
+  googleProfile,
   hourCells,
   planPill,
   socInterp,
@@ -313,6 +314,20 @@ test("реєстрація: лише пошта з переліку; порож�
   assert.equal(emailAllowed("Me@Example.com ", "other@example.com, me@example.com"), true);
   assert.equal(emailAllowed("evil@example.com", "me@example.com"), false);
   assert.equal(emailAllowed("me@example.com.evil.io", "me@example.com"), false);
+});
+
+test("вхід через Google: лише підтверджена пошта з переліку; у базу йде тільки пошта", () => {
+  const g = { sub: "1234567890", email: "Me@Example.com", email_verified: true, name: "Ім'я", picture: "https://example.com/a.png" };
+  assert.deepEqual(googleProfile(g, "other@example.com, me@example.com"), { id: "1234567890", email: "me@example.com" });
+  // Порожній або відсутній перелік не пускає нікого.
+  assert.equal(googleProfile(g, undefined), null);
+  assert.equal(googleProfile(g, ""), null);
+  // Чужа пошта, непідтверджена пошта, відповідь без пошти чи без ідентифікатора.
+  assert.equal(googleProfile({ ...g, email: "evil@example.com" }, "me@example.com"), null);
+  assert.equal(googleProfile({ ...g, email_verified: false }, "me@example.com"), null);
+  assert.equal(googleProfile({ ...g, email_verified: "true" }, "me@example.com"), null);
+  assert.equal(googleProfile({ sub: "1", email_verified: true }, "me@example.com"), null);
+  assert.equal(googleProfile({ email: "me@example.com", email_verified: true }, "me@example.com"), null);
 });
 
 test("графік: доба за київським часом, зокрема в дні переведення годинника", () => {

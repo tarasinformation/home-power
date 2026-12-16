@@ -1202,6 +1202,37 @@ button[type="submit"] {
 button[type="submit"]:active {
   transform: scale(0.97);
 }
+button.google {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  border-radius: 14px;
+  background: var(--card-2);
+  color: var(--fg);
+  font-weight: 650;
+  font-size: 17px;
+  transition: transform 0.18s var(--ease), opacity 0.2s;
+}
+button.google:active {
+  transform: scale(0.97);
+}
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
 button:disabled {
   opacity: 0.6;
   cursor: default;
