@@ -4,7 +4,7 @@
 // ?case=none (плати-читача ще немає), ?case=noweather (без погоди надворі),
 // ?case=summer (літо: надворі то холодніше, то тепліше, ніж удома — лінії перетинаються),
 // ?case=heat (спека: надворі значно тепліше, шкала з розривом і лінія вулиці вгорі).
-// Станції: без параметра — Marstek велика, EcoFlow рядком (її не чути); ?station=both (обидві свіжі),
+// Станції: без параметра — картки й графіки обох, EcoFlow не чути; ?station=both (обидві свіжі),
 // ?station=silent (Marstek не відповідає), ?station=ecoflow (лише EcoFlow, як до прошивки 0.6.0 плати-читача).
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -98,7 +98,7 @@ createRoot(document.getElementById("root")!).render(
     <StatusView
       v={view(state, events, now)}
       rows={days(state, events, now)}
-      samples={stationCase === "ecoflow" ? soc : marstek}
+      samples={{ marstek, ecoflow: soc }}
       outages={intervals(state, events, now)}
       plan={[]}
       group={null}

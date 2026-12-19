@@ -16,6 +16,7 @@ import {
   intervals,
   note,
   planPill,
+  stations,
   time,
   TITLES,
   view,
@@ -23,6 +24,7 @@ import {
   type PlanDay,
   type Segment,
   type SocSample,
+  type StationId,
   type View,
 } from "../convex/lib/logic";
 import { climateView, crashed, deg, weatherFresh, weatherText, type ClimateSample, type HomePublic } from "../convex/lib/home";
@@ -47,9 +49,9 @@ export function StatusPage() {
   // Підписки Convex: сторінка оновлюється сама, щойно в базі змінився стан або журнал.
   const state = useQuery(api.power.state);
   const events = useQuery(api.power.events);
-  // Історія заряду потрібна лише для станції, яку показано великою: Marstek, якщо плата її читає, інакше EcoFlow.
-  const station = state?.msoc != null ? "marstek" : state?.soc != null ? "ecoflow" : null;
-  const samples = useQuery(api.power.soc, station ? { station } : "skip");
+  // Історія заряду — окремо для кожної станції, про яку плата вже щось повідомляла.
+  const marstek = useQuery(api.power.soc, state?.msoc != null ? { station: "marstek" } : "skip");
+  const ecoflow = useQuery(api.power.soc, state?.soc != null ? { station: "ecoflow" } : "skip");
   const plan = useQuery(api.schedule.plan);
   const group = useQuery(api.schedule.group);
   const who = useQuery(api.power.me);
@@ -78,7 +80,7 @@ export function StatusPage() {
     <StatusView
       v={v}
       rows={days(state, events, at)}
-      samples={samples ?? []}
+      samples={{ marstek: marstek ?? [], ecoflow: ecoflow ?? [] }}
       outages={intervals(state, events, at)}
       plan={plan ?? []}
       group={group ?? null}
@@ -107,8 +109,8 @@ export function StatusView({
 }: {
   v: View;
   rows: DayRow[];
-  /** Історія заряду першої станції зі списку `stations(v)`. */
-  samples: SocSample[];
+  /** Історія заряду кожної станції. */
+  samples: Record<StationId, SocSample[]>;
   outages: Segment[];
   plan: PlanDay[];
   group: string | null;
@@ -128,6 +130,7 @@ export function StatusView({
   const [day, setDay] = useState<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const withPlan = withTomorrow(rows, plan, v.now);
+  const list = stations(v);
   const foot = [
     v.lastSeen !== null && `сигнал плати ${time(v.lastSeen)}`,
     v.rssi !== null && `Wi-Fi ${v.rssi} dBm`,
@@ -194,7 +197,9 @@ export function StatusView({
         )}
       </section>
 
-      <Battery v={v} samples={samples} />
+      {list.map(st => (
+        <Battery key={st.id} station={st} samples={samples[st.id]} />
+      ))}
 
       {v.status !== "unknown" && (
         <div ref={grid} className="anchor">
@@ -202,7 +207,9 @@ export function StatusView({
         </div>
       )}
 
-      <SocChart samples={samples} outages={outages} v={v} />
+      {list.map(st => (
+        <SocChart key={st.id} station={st} samples={samples[st.id]} outages={outages} />
+      ))}
 
       <Climate home={home} samples={climate} outages={outages} now={v.now} outdoor={outdoor} />
 

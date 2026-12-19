@@ -9,11 +9,10 @@ import {
   socLine,
   socTrend,
   stationFresh,
-  stations,
   time,
   type Segment,
   type SocSample,
-  type View,
+  type Station,
 } from "../convex/lib/logic";
 
 const LOW = 20; // з цього заряду й нижче — «мало»
@@ -26,13 +25,11 @@ function staleText(id: string, seen: number | null | undefined): string {
 }
 
 /**
- * Картка станцій. Велика частина — перша станція зі списку `stations` (Marstek, якщо плата її читає):
- * відсоток, батарея, куди рухається заряд і на скільки вистачить; `samples` — історія саме її заряду.
- * Решта станцій — рядком нижче. Застаріле значення сіре й підписане часом, коли його отримано.
+ * Картка однієї станції: відсоток, батарея, куди рухається заряд і на скільки вистачить.
+ * `samples` — історія заряду саме цієї станції. Застаріле значення сіре й підписане часом, коли його отримано.
  */
-export function Battery({ v: page, samples }: { v: View; samples: SocSample[] }) {
-  const [main, ...rest] = stations(page);
-  if (!main || main.v.soc == null) return null;
+export function Battery({ station: main, samples }: { station: Station; samples: SocSample[] }) {
+  if (main.v.soc == null) return null;
   const v = main.v;
   const soc = main.v.soc;
   const fresh = stationFresh(v);
@@ -75,16 +72,6 @@ export function Battery({ v: page, samples }: { v: View; samples: SocSample[] })
           {sub}
         </p>
       )}
-      {rest.map(other => {
-        const ok = stationFresh(other.v);
-        return (
-          <p className={`station-other${ok ? "" : " stale"}`} key={other.id}>
-            <span>{other.name}</span>
-            <b>{other.v.soc}%</b>
-            {!ok && <span>{staleText(other.id, other.v.socSeen)}</span>}
-          </p>
-        );
-      })}
     </section>
   );
 }
@@ -93,13 +80,13 @@ const PAD = { l: 36, r: 14, t: 14, b: 28 };
 const PH = 140;
 
 /**
- * Заряд першої станції зі списку `stations` за останню добу (або з першого запису): плавна лінія,
- * під нею заливка, позаду — відключення. `samples` — історія саме цієї станції.
+ * Заряд однієї станції за останню добу (або з першого запису): плавна лінія, під нею заливка,
+ * позаду — відключення. `samples` — історія саме цієї станції.
  */
-export function SocChart({ samples, outages, v: page }: { samples: SocSample[]; outages: Segment[]; v: View }) {
-  const main = stations(page)[0];
-  const v = main?.v ?? page;
-  const name = main?.name ?? "";
+export function SocChart({ station, samples, outages }: { station: Station; samples: SocSample[]; outages: Segment[] }) {
+  const v = station.v;
+  const name = station.name;
+  const fill = `soc-fill-${station.id}`; // на сторінці кілька графіків: у кожного своя заливка
   const [w, setW] = useState(0);
   const [at, setAt] = useState<number | null>(null);
   const ro = useRef<ResizeObserver | null>(null);
@@ -161,7 +148,7 @@ export function SocChart({ samples, outages, v: page }: { samples: SocSample[]; 
           {w > 0 && (
             <svg width={w} height={PAD.t + PH + PAD.b} role="img" aria-label={`Заряд станції ${name} зараз ${v.soc}%`}>
               <defs>
-                <linearGradient id="soc-fill" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0" style={{ stopColor: "var(--accent)", stopOpacity: 0.32 }} />
                   <stop offset="1" style={{ stopColor: "var(--accent)", stopOpacity: 0 }} />
                 </linearGradient>
@@ -182,7 +169,7 @@ export function SocChart({ samples, outages, v: page }: { samples: SocSample[]; 
                   {clock(t)}
                 </text>
               ))}
-              <path className="soc-area" d={area} fill="url(#soc-fill)" />
+              <path className="soc-area" d={area} fill={`url(#${fill})`} />
               <path className="soc-line" d={d} pathLength={1} />
               {last && <circle className="soc-dot" cx={x(last.t)} cy={y(last.v)} r={5} />}
               {at !== null && value !== null && (
