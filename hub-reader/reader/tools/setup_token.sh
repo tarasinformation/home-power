@@ -15,6 +15,7 @@ MONITOR_SECRETS="$(cd "$(dirname "$0")/../../.." && pwd)/firmware/include/secret
 WEB_DIR="$(cd "$(dirname "$0")/../../../web" && pwd)"
 SECRETS_DIR="$HOME/.config/esp-hub-reader/secrets"
 URL_FILE="$HOME/.config/esp-hub-reader/home-url.txt"
+MARSTEK_FILE="$HOME/.config/esp-hub-reader/marstek.txt"
 # Адреса маршруту /home вашого бекенда (https://<назва>.convex.site/home): змінна HOME_URL
 # або один рядок у файлі ~/.config/esp-hub-reader/home-url.txt. У репозиторії її немає.
 if [ -z "${HOME_URL:-}" ] && [ -f "$URL_FILE" ]; then
@@ -61,6 +62,18 @@ umask 077
         echo "#define REPORT_URL \"${HOME_URL%/home}/report\""
         printf '#define DEVICE_TOKEN "%s"\n' "$(security find-generic-password -s "$DEVICE_SERVICE" -w | tr -d '\n')"
         grep -E '^#define (INDICATOR_IP|ECOFLOW_SN_PREFIX|ECOFLOW_SN_SUFFIX) ' "$MONITOR_SECRETS"
+        # Станція Marstek (необов'язково): її адреса в домашній мережі й порт локального API —
+        # один рядок «адреса» або «адреса:порт» у файлі ~/.config/esp-hub-reader/marstek.txt.
+        # API вмикається в застосунку Marstek («Open API»); типовий порт 30000.
+        if [ -f "$MARSTEK_FILE" ]; then
+            MARSTEK="$(head -1 "$MARSTEK_FILE" | tr -d '[:space:]')"
+            if [[ "$MARSTEK" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3})(:([0-9]{1,5}))?$ ]]; then
+                echo "#define MARSTEK_IP \"${BASH_REMATCH[1]}\""
+                echo "#define MARSTEK_PORT ${BASH_REMATCH[4]:-30000}"
+            else
+                echo "    $MARSTEK_FILE: очікується «адреса» або «адреса:порт», рядок пропущено" >&2
+            fi
+        fi
         # Чи плата сама звітує про світло (замість окремої плати-монітора): файл-позначка
         # ~/.config/esp-hub-reader/power-report. Створіть його, коли стару плату-монітор вимкнено.
         if [ -f "$HOME/.config/esp-hub-reader/power-report" ]; then

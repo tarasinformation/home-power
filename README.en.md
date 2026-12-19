@@ -23,6 +23,7 @@ backup power                               regular socket
 - **Indicator.** A Wi-Fi device in a socket without backup power. It answers ping: power is on. Two silent cycles in a row: power is off.
 - **The board** sits on backup power next to the router. It reports once a minute and immediately on any change. An outage is timestamped with the first failed ping.
 - **EcoFlow** (verified on DELTA 2 Max) broadcasts its charge in a Bluetooth advertisement. The board only listens: no account and no pairing.
+- **Marstek** (verified on Venus E 3.0, only with the hub-reader board in [hub-reader/](hub-reader/README.md)): the board reads the charge once a minute over the station's local API on the home network. With two stations the page shows both, each labelled.
 - **Power draw.** The board's CPU runs at 80 MHz instead of 160. Bluetooth starts only when a station is configured and listens once a minute, until the first advertisement is heard and for 4 seconds at most.
 - **No connection.** If the board is silent for over 5 minutes, the page shows "no connection to home" (internet or backup power is gone).
 - **The official schedule** comes from the public Yasno API (Kyiv, DTEK Kyiv Electric Networks) every 20 minutes and is kept per day, so you can see where the schedule and reality differ.

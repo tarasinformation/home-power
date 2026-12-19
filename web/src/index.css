@@ -390,6 +390,29 @@ p {
 .station-sub b {
   color: var(--red);
 }
+/* Застаріле значення не має виглядати як свіже */
+.station.stale .station-value .num {
+  color: var(--muted);
+}
+/* Друга станція: рядок під головною */
+.station-other {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.station-other b {
+  font-weight: 650;
+  color: var(--fg);
+}
+.station-other.stale b {
+  color: var(--muted);
+}
 
 /* ---------- графік по годинах ---------- */
 .seg-ctl {

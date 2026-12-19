@@ -40,6 +40,7 @@ static const char *TAG = "ota";
 #define MIN_IMAGE_SIZE (256 * 1024)
 
 static const char *s_fw_version = "";
+int ota_info_wdt_s = 0;
 static volatile bool s_in_progress = false;
 static char s_nonce[33] = "";
 static int64_t s_nonce_ms = 0;
@@ -88,10 +89,10 @@ static esp_err_t info_get(httpd_req_t *req)
     char body[420];
     const esp_partition_t *running = esp_ota_get_running_partition();
     int n = snprintf(body, sizeof(body),
-                     "{\"fw\":\"%s\",\"uptime\":%" PRId64 ",\"heap\":%u,\"heap_min\":%u,\"reset\":%d,\"slot\":\"%s\",\"pending\":%s",
+                     "{\"fw\":\"%s\",\"uptime\":%" PRId64 ",\"heap\":%u,\"heap_min\":%u,\"reset\":%d,\"wdt\":%d,\"slot\":\"%s\",\"pending\":%s",
                      s_fw_version, esp_timer_get_time() / 1000000, (unsigned)esp_get_free_heap_size(),
-                     (unsigned)esp_get_minimum_free_heap_size(), (int)esp_reset_reason(), running ? running->label : "?",
-                     ota_pending_verify() ? "true" : "false");
+                     (unsigned)esp_get_minimum_free_heap_size(), (int)esp_reset_reason(), ota_info_wdt_s,
+                     running ? running->label : "?", ota_pending_verify() ? "true" : "false");
     // Монітор світла: що плата зараз думає про світло й заряд станції (для звірки зі старою платою).
     power_state_t ps;
     power_monitor_get(&ps);
@@ -102,6 +103,11 @@ static esp_err_t info_get(httpd_req_t *req)
                       !ps.known ? "null" : ps.power ? "true" : "false", ps.failed_cycles, (unsigned)ps.cycles,
                       ps.ble_ready ? "true" : "false", ps.soc, ps.soc >= 0 ? (int)((now - ps.soc_ms) / 1000) : -1,
                       ps.soc_rssi);
+        if (ps.ms_enabled) { // станція Marstek: останній прочитаний заряд і скільки запитів поспіль лишилися без відповіді
+            n += snprintf(body + n, sizeof(body) - n, ",\"msoc\":%d,\"msoc_age\":%d,\"ms_fails\":%d,\"ms_retries\":%u",
+                          ps.msoc, ps.msoc >= 0 ? (int)((now - ps.msoc_ms) / 1000) : -1, ps.ms_fails,
+                          (unsigned)ps.ms_retries);
+        }
     }
     snprintf(body + n, sizeof(body) - n, "}");
     httpd_resp_set_type(req, "application/json");

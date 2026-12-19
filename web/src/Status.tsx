@@ -47,7 +47,9 @@ export function StatusPage() {
   // Підписки Convex: сторінка оновлюється сама, щойно в базі змінився стан або журнал.
   const state = useQuery(api.power.state);
   const events = useQuery(api.power.events);
-  const samples = useQuery(api.power.soc);
+  // Історія заряду потрібна лише для станції, яку показано великою: Marstek, якщо плата її читає, інакше EcoFlow.
+  const station = state?.msoc != null ? "marstek" : state?.soc != null ? "ecoflow" : null;
+  const samples = useQuery(api.power.soc, station ? { station } : "skip");
   const plan = useQuery(api.schedule.plan);
   const group = useQuery(api.schedule.group);
   const who = useQuery(api.power.me);
@@ -105,6 +107,7 @@ export function StatusView({
 }: {
   v: View;
   rows: DayRow[];
+  /** Історія заряду першої станції зі списку `stations(v)`. */
   samples: SocSample[];
   outages: Segment[];
   plan: PlanDay[];

@@ -27,6 +27,10 @@ export type DeviceState = {
   soc?: number | null;
   /** Коли плата востаннє чула станцію. */
   socSeen?: number | null;
+  /** Заряд зарядної станції Marstek, %. Плата читає його запитом до станції в домашній мережі. */
+  msoc?: number | null;
+  /** Коли плата востаннє отримала відповідь станції Marstek. */
+  msocSeen?: number | null;
 };
 
 export type PowerEvent = { t: number; s: EventKind };
@@ -46,6 +50,10 @@ export type Report = {
   soc?: number | null;
   /** Скільки секунд тому плата чула станцію. */
   socAge?: number | null;
+  /** Заряд станції Marstek, % (0–100). Поля немає, якщо станція не відповіла платі. */
+  msoc?: number | null;
+  /** Скільки секунд тому станція Marstek відповіла платі. */
+  msocAge?: number | null;
 };
 
 /**
@@ -60,6 +68,9 @@ export function parseReport(body: unknown): Report | string {
   const soc = num(b.soc);
   const socAge = num(b.socAge);
   const station = soc !== null && soc >= 0 && soc <= 100 ? { soc, socAge: socAge !== null && socAge > 0 ? socAge : 0 } : {};
+  const msoc = num(b.msoc);
+  const msocAge = num(b.msocAge);
+  const marstek = msoc !== null && msoc >= 0 && msoc <= 100 ? { msoc, msocAge: msocAge !== null && msocAge > 0 ? msocAge : 0 } : {};
   return {
     power: b.power,
     rssi: num(b.rssi),
@@ -67,6 +78,7 @@ export function parseReport(body: unknown): Report | string {
     fw: typeof b.fw === "string" ? b.fw.slice(0, 32) : null,
     ago: b.power === false && typeof b.ago === "number" && b.ago > 0 ? num(b.ago) : null,
     ...station,
+    ...marstek,
   };
 }
 
@@ -85,7 +97,7 @@ export function applyReport(
   state: DeviceState | null,
   report: Report,
   now: number,
-): { next: DeviceState; events: PowerEvent[]; write: boolean; sample: SocSample | null } {
+): { next: DeviceState; events: PowerEvent[]; write: boolean; sample: SocSample | null; msample: SocSample | null } {
   const prev = statusOf(state, now);
   const cur: EventKind = report.power ? "on" : "off";
   const events: PowerEvent[] = [];
@@ -118,10 +130,20 @@ export function applyReport(
     next.soc = soc;
     next.socSeen = socSeen;
   }
-  const write = changed || !state || now - state.lastSeen >= WRITE_EVERY_MS || soc !== (state.soc ?? null);
+  // Станція Marstek: те саме правило. Якщо вона не відповіла, лишаємо останнє значення з його часом.
+  const mheard = report.msoc !== undefined && report.msoc !== null;
+  const msoc = mheard ? report.msoc! : (state?.msoc ?? null);
+  const msocSeen = mheard ? now - (report.msocAge ?? 0) * 1000 : (state?.msocSeen ?? null);
+  if (msoc !== null) {
+    next.msoc = msoc;
+    next.msocSeen = msocSeen;
+  }
+  const write =
+    changed || !state || now - state.lastSeen >= WRITE_EVERY_MS || soc !== (state.soc ?? null) || msoc !== (state.msoc ?? null);
   // Історія заряду: запис лише тоді, коли почуте значення змінилося.
   const sample = heard && soc !== (state?.soc ?? null) ? { t: socSeen ?? now, v: soc! } : null;
-  return { next, events, write, sample };
+  const msample = mheard && msoc !== (state?.msoc ?? null) ? { t: msocSeen ?? now, v: msoc! } : null;
+  return { next, events, write, sample, msample };
 }
 
 /**
@@ -145,9 +167,15 @@ export type View = {
   /** Сумарна тривалість відключень у вікні історії, мс. */
   total: number;
   now: number;
-  /** Заряд станції EcoFlow і час, коли плата її чула. Немає, поки плата жодного разу її не почула. */
+  /**
+   * Заряд станції і час, коли плата востаннє його дізналася. У знімку від `view` це EcoFlow;
+   * `stations` підставляє сюди значення тієї станції, про яку йдеться. Немає, поки даних не було.
+   */
   soc?: number | null;
   socSeen?: number | null;
+  /** Заряд станції Marstek і час її останньої відповіді платі. */
+  msoc?: number | null;
+  msocSeen?: number | null;
 };
 
 /**
@@ -176,7 +204,27 @@ export function view(state: DeviceState | null, events: PowerEvent[], now: numbe
   outages.reverse();
   const total = outages.reduce((sum, o) => sum + ((o.end ?? now) - o.start), 0);
   const station = state.soc != null ? { soc: state.soc, socSeen: state.socSeen ?? null } : {};
-  return { status, since, lastSeen: state.lastSeen, rssi: state.rssi, fw: state.fw, outages, total, now, ...station };
+  const marstek = state.msoc != null ? { msoc: state.msoc, msocSeen: state.msocSeen ?? null } : {};
+  return { status, since, lastSeen: state.lastSeen, rssi: state.rssi, fw: state.fw, outages, total, now, ...station, ...marstek };
+}
+
+export type StationId = "marstek" | "ecoflow";
+export type Station = {
+  id: StationId;
+  name: string;
+  /** Той самий знімок, де `soc` і `socSeen` — значення саме цієї станції: для stationFresh, socLine, socTrend. */
+  v: View;
+};
+
+/**
+ * Станції, про які плата вже щось повідомляла. Першою — Marstek: з грудня 2026 вона стоїть на місці
+ * EcoFlow. Поки плата Marstek не читала (стара прошивка), перша й єдина — EcoFlow.
+ */
+export function stations(v: View): Station[] {
+  const list: Station[] = [];
+  if (v.msoc != null) list.push({ id: "marstek", name: "Marstek", v: { ...v, soc: v.msoc, socSeen: v.msocSeen ?? null } });
+  if (v.soc != null) list.push({ id: "ecoflow", name: "EcoFlow", v });
+  return list;
 }
 
 /** Чи заряд станції свіжий: плата на зв'язку й чула станцію не пізніше ніж STALE_MS тому. */

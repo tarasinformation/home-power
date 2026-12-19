@@ -5,6 +5,9 @@
 
 #define OTA_PORT 8080
 
+/** Для GET /info: чинний тайм-аут сторожового таймера задач, с (0 — лишився той, що в збірці). Задає app_main. */
+extern int ota_info_wdt_s;
+
 /** Запускає невеликий HTTP-сервер: GET /info, GET /pm (облік сну), GET /led (показ кольорів індикації), GET /ota/nonce, POST /ota. */
 void ota_server_start(const char *fw_version);
 

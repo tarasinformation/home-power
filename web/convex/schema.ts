@@ -18,6 +18,9 @@ export default defineSchema({
     // Заряд станції EcoFlow (%) і час, коли плата її чула. Необов'язкові: старі документи їх не мають.
     soc: v.optional(v.union(v.number(), v.null())),
     socSeen: v.optional(v.union(v.number(), v.null())),
+    // Заряд станції Marstek (%) і час її останньої відповіді платі.
+    msoc: v.optional(v.union(v.number(), v.null())),
+    msocSeen: v.optional(v.union(v.number(), v.null())),
   }),
 
   /** Журнал змін стану: запис з'являється лише тоді, коли стан змінився. */
@@ -36,6 +39,12 @@ export default defineSchema({
 
   /** Історія заряду станції EcoFlow: запис з'являється, коли заряд змінився. */
   socSamples: defineTable({
+    t: v.number(),
+    v: v.number(),
+  }).index("by_t", ["t"]),
+
+  /** Історія заряду станції Marstek: так само, запис при зміні заряду. */
+  marstekSamples: defineTable({
     t: v.number(),
     v: v.number(),
   }).index("by_t", ["t"]),

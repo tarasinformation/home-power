@@ -29,7 +29,9 @@ import {
   intervals,
   note,
   parseReport,
+  stationFresh,
   stationNote,
+  stations,
   statusOf,
   TITLES,
   view,
@@ -445,6 +447,67 @@ test("заряд станції EcoFlow: розбір, збереження, т�
   assert.equal(stationNote(view(applyReport(null, base, t0).next, [], t0)), null);
   assert.equal(stationNote(view(b.next, [], t0 + 30_000)), "Зарядна станція: 98%");
   assert.match(stationNote(view(c.next, [], t0 + 10 * 60_000))!, /98% \(дані від .*не чути\)/);
+});
+
+test("заряд станції Marstek: окремо від EcoFlow, перша в списку, застаріле не видає себе за свіже", () => {
+  // Розбір: ті самі межі, що й для EcoFlow; одне поле не тягне за собою інше.
+  assert.equal("msoc" in (parseReport({ power: true, soc: 99 }) as object), false);
+  assert.deepEqual(parseReport({ power: true, msoc: 52.4, msocAge: 7 }), {
+    power: true, rssi: null, uptime: null, fw: null, ago: null, msoc: 52, msocAge: 7,
+  });
+  assert.equal("msoc" in (parseReport({ power: true, msoc: 101 }) as object), false);
+  assert.equal("msoc" in (parseReport({ power: true, msoc: -1 }) as object), false);
+  assert.equal("msoc" in (parseReport({ power: true, msoc: "52" }) as object), false);
+
+  const t0 = 1_800_000_000_000;
+  const base = { power: true, rssi: null, uptime: null, fw: null, ago: null };
+
+  // Плата зі старою прошивкою: лише EcoFlow, вона ж єдина в списку.
+  const old = applyReport(null, { ...base, soc: 99, socAge: 0 }, t0);
+  assert.equal(old.msample, null);
+  assert.deepEqual(stations(view(old.next, [], t0)).map(s => s.id), ["ecoflow"]);
+  assert.deepEqual(stations(view(null, [], t0)), []);
+
+  // Перша відповідь Marstek: значення, час і перший запис історії; запис EcoFlow при цьому не дублюється.
+  const a = applyReport(old.next, { ...base, soc: 99, socAge: 0, msoc: 52, msocAge: 5 }, t0 + 20_000);
+  assert.equal(a.write, true);
+  assert.equal(a.next.msoc, 52);
+  assert.equal(a.next.msocSeen, t0 + 15_000);
+  assert.deepEqual(a.msample, { t: t0 + 15_000, v: 52 });
+  assert.equal(a.sample, null);
+
+  // Зміна заряду Marstek записується одразу; без змін частих записів немає.
+  const b = applyReport(a.next, { ...base, soc: 99, socAge: 0, msoc: 53, msocAge: 0 }, t0 + 40_000);
+  assert.equal(b.write, true);
+  assert.deepEqual(b.msample, { t: t0 + 40_000, v: 53 });
+  const same = applyReport(b.next, { ...base, soc: 99, socAge: 0, msoc: 53, msocAge: 0 }, t0 + 60_000);
+  assert.equal(same.write, false);
+  assert.equal(same.msample, null);
+
+  // Обидві станції свіжі: Marstek перша, у знімку кожної станції — її власні значення.
+  const both = stations(view(b.next, [], t0 + 60_000));
+  assert.deepEqual(both.map(s => [s.id, s.name, s.v.soc]), [["marstek", "Marstek", 53], ["ecoflow", "EcoFlow", 99]]);
+  assert.deepEqual(both.map(s => stationFresh(s.v)), [true, true]);
+
+  // Marstek перестала відповідати, EcoFlow чути далі: лишається останнє значення Marstek з його часом,
+  // і через п'ять хвилин воно вже не свіже, а EcoFlow свіжа.
+  let state = b.next;
+  for (let t = t0 + 100_000; t <= t0 + 400_000; t += 60_000) state = applyReport(state, { ...base, soc: 99, socAge: 0 }, t).next;
+  assert.equal(state.msoc, 53);
+  assert.equal(state.msocSeen, t0 + 40_000);
+  const later = stations(view(state, [], t0 + 400_000));
+  assert.deepEqual(later.map(s => s.id), ["marstek", "ecoflow"]);
+  assert.deepEqual(later.map(s => stationFresh(s.v)), [false, true]);
+  assert.equal(later[0].v.socSeen, t0 + 40_000);
+
+  // EcoFlow переїхала й замовкла, Marstek відповідає: навпаки.
+  let moved = b.next;
+  for (let t = t0 + 100_000; t <= t0 + 400_000; t += 60_000) moved = applyReport(moved, { ...base, msoc: 54, msocAge: 0 }, t).next;
+  assert.equal(moved.soc, 99);
+  assert.deepEqual(stations(view(moved, [], t0 + 400_000)).map(s => stationFresh(s.v)), [true, false]);
+
+  // Мовчить сама плата: застаріли обидва значення, навіть якщо отримані щойно перед цим.
+  assert.deepEqual(stations(view(moved, [], t0 + 400_000 + 6 * 60_000)).map(s => stationFresh(s.v)), [false, false]);
 });
 
 test("історія заряду: запис лише при зміні, лінія за 24 години тримає значення до наступної зміни", () => {

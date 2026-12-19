@@ -4,6 +4,8 @@
 // ?case=none (плати-читача ще немає), ?case=noweather (без погоди надворі),
 // ?case=summer (літо: надворі то холодніше, то тепліше, ніж удома — лінії перетинаються),
 // ?case=heat (спека: надворі значно тепліше, шкала з розривом і лінія вулиці вгорі).
+// Станції: без параметра — Marstek велика, EcoFlow рядком (її не чути); ?station=both (обидві свіжі),
+// ?station=silent (Marstek не відповідає), ?station=ecoflow (лише EcoFlow, як до прошивки 0.6.0 плати-читача).
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { StatusView } from "../src/Status";
@@ -15,6 +17,7 @@ const H = 3600_000;
 const MIN = 60_000;
 const now = Date.now();
 const kind = new URLSearchParams(location.search).get("case");
+const stationCase = new URLSearchParams(location.search).get("station");
 
 const outage = { from: now - 9 * H, to: now - 5.5 * H };
 const events: PowerEvent[] = [
@@ -22,7 +25,20 @@ const events: PowerEvent[] = [
   { t: outage.from, s: "off" },
   { t: outage.to, s: "on" },
 ];
-const state: DeviceState = { power: true, since: outage.to, lastSeen: now - 20_000, lost: false, rssi: -62, uptime: 90_000, fw: "0.6.1", soc: 84, socSeen: now - 20_000 };
+const state: DeviceState = {
+  power: true,
+  since: outage.to,
+  lastSeen: now - 20_000,
+  lost: false,
+  rssi: -62,
+  uptime: 90_000,
+  fw: "0.6.0",
+  // EcoFlow: свіжа лише у варіантах both і ecoflow, інакше її не чути вже дві години.
+  soc: 84,
+  socSeen: stationCase === "both" || stationCase === "ecoflow" ? now - 20_000 : now - 2 * H,
+  // Marstek: немає у варіанті ecoflow; у варіанті silent не відповідає 40 хвилин.
+  ...(stationCase === "ecoflow" ? {} : { msoc: 61, msocSeen: stationCase === "silent" ? now - 40 * MIN : now - 30_000 }),
+};
 const soc: SocSample[] = [
   { t: now - 26 * H, v: 100 },
   { t: outage.from + 40 * MIN, v: 97 },
@@ -31,6 +47,17 @@ const soc: SocSample[] = [
   { t: outage.to, v: 86 },
   { t: outage.to + 3 * H, v: 84 },
 ];
+// Marstek: розряджалась під час відключення, після нього заряджається.
+const marstek: SocSample[] = [
+  { t: now - 26 * H, v: 90 },
+  { t: outage.from + 30 * MIN, v: 84 },
+  { t: outage.from + 90 * MIN, v: 72 },
+  { t: outage.from + 150 * MIN, v: 60 },
+  { t: outage.to, v: 49 },
+  { t: now - 50 * MIN, v: 52 },
+  { t: now - 30 * MIN, v: 56 },
+  { t: now - 5 * MIN, v: 61 },
+].filter(s => stationCase !== "silent" || s.t <= now - 40 * MIN);
 
 /** Вигадана температура: добова хвиля, охолодження без світла, повільне прогрівання після. */
 function tempAt(t: number): number {
@@ -71,7 +98,7 @@ createRoot(document.getElementById("root")!).render(
     <StatusView
       v={view(state, events, now)}
       rows={days(state, events, now)}
-      samples={soc}
+      samples={stationCase === "ecoflow" ? soc : marstek}
       outages={intervals(state, events, now)}
       plan={[]}
       group={null}

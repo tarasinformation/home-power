@@ -20,11 +20,13 @@ export const report = internalMutation({
     ago: nullable(v.number()),
     soc: v.optional(nullable(v.number())),
     socAge: v.optional(nullable(v.number())),
+    msoc: v.optional(nullable(v.number())),
+    msocAge: v.optional(nullable(v.number())),
   },
   handler: async (ctx, args) => {
     const doc = await ctx.db.query("device").first();
     const state: DeviceState | null = doc ? strip(doc) : null;
-    const { next, events, write, sample } = applyReport(state, args, Date.now());
+    const { next, events, write, sample, msample } = applyReport(state, args, Date.now());
     if (write) {
       if (doc) await ctx.db.replace(doc._id, next);
       else await ctx.db.insert("device", next);
@@ -35,6 +37,7 @@ export const report = internalMutation({
       // Перший запис історії: заряд уже відомий, але ще жодного разу не змінювався.
       await ctx.db.insert("socSamples", { t: next.socSeen ?? next.lastSeen, v: next.soc });
     }
+    if (msample) await ctx.db.insert("marstekSamples", msample);
     return next.power ? "on" : "off";
   },
 });
@@ -54,7 +57,7 @@ export const prune = internalMutation({
       .take(100);
     for (const row of oldPlan) await ctx.db.delete(row._id);
     // Клімат вдома й температура надворі зберігаються стільки ж, скільки заряд станції.
-    for (const [table, keep] of [["socSamples", KEEP_SOC_MS], ["homeClimate", KEEP_SOC_MS], ["weatherSamples", KEEP_SOC_MS], ["events", KEEP_EVENTS_MS]] as const) {
+    for (const [table, keep] of [["socSamples", KEEP_SOC_MS], ["marstekSamples", KEEP_SOC_MS], ["homeClimate", KEEP_SOC_MS], ["weatherSamples", KEEP_SOC_MS], ["events", KEEP_EVENTS_MS]] as const) {
       const old = await ctx.db
         .query(table)
         .withIndex("by_t", q => q.lt("t", now - keep))
@@ -102,12 +105,16 @@ export const events = query({
   },
 });
 
-/** Останні записи заряду станції у порядку зростання часу. Лише для користувача, що увійшов. */
+/**
+ * Останні записи заряду станції у порядку зростання часу. Лише для користувача, що увійшов.
+ * Без аргументу — EcoFlow, як і до появи другої станції.
+ */
 export const soc = query({
-  args: {},
-  handler: async (ctx): Promise<SocSample[]> => {
+  args: { station: v.optional(v.union(v.literal("marstek"), v.literal("ecoflow"))) },
+  handler: async (ctx, { station }): Promise<SocSample[]> => {
     await requireUser(ctx);
-    const rows = await ctx.db.query("socSamples").withIndex("by_t").order("desc").take(MAX_SOC_SAMPLES);
+    const table = station === "marstek" ? "marstekSamples" : "socSamples";
+    const rows = await ctx.db.query(table).withIndex("by_t").order("desc").take(MAX_SOC_SAMPLES);
     return rows.reverse().map(r => ({ t: r.t, v: r.v }));
   },
 });
@@ -123,6 +130,16 @@ export const me = query({
 });
 
 function strip(doc: DeviceState & { _id: unknown; _creationTime: number }): DeviceState {
-  const { power, since, lastSeen, lost, rssi, uptime, fw, soc, socSeen } = doc;
-  return { power, since, lastSeen, lost, rssi, uptime, fw, ...(soc != null ? { soc, socSeen: socSeen ?? null } : {}) };
+  const { power, since, lastSeen, lost, rssi, uptime, fw, soc, socSeen, msoc, msocSeen } = doc;
+  return {
+    power,
+    since,
+    lastSeen,
+    lost,
+    rssi,
+    uptime,
+    fw,
+    ...(soc != null ? { soc, socSeen: socSeen ?? null } : {}),
+    ...(msoc != null ? { msoc, msocSeen: msocSeen ?? null } : {}),
+  };
 }

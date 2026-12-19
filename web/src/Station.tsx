@@ -9,6 +9,7 @@ import {
   socLine,
   socTrend,
   stationFresh,
+  stations,
   time,
   type Segment,
   type SocSample,
@@ -18,39 +19,52 @@ import {
 const LOW = 20; // з цього заряду й нижче — «мало»
 const H = 3600_000;
 
-/** Картка станції: великий відсоток, батарея, куди рухається заряд і на скільки вистачить. */
-export function Battery({ v, samples }: { v: View; samples: SocSample[] }) {
-  if (v.soc == null) return null;
+/** Чому заряд застарів: Marstek плата питає сама, EcoFlow лише слухає по Bluetooth. */
+function staleText(id: string, seen: number | null | undefined): string {
+  const since = seen == null ? "—" : time(seen);
+  return id === "marstek" ? `не відповідає з ${since}` : `не чути з ${since}`;
+}
+
+/**
+ * Картка станцій. Велика частина — перша станція зі списку `stations` (Marstek, якщо плата її читає):
+ * відсоток, батарея, куди рухається заряд і на скільки вистачить; `samples` — історія саме її заряду.
+ * Решта станцій — рядком нижче. Застаріле значення сіре й підписане часом, коли його отримано.
+ */
+export function Battery({ v: page, samples }: { v: View; samples: SocSample[] }) {
+  const [main, ...rest] = stations(page);
+  if (!main || main.v.soc == null) return null;
+  const v = main.v;
+  const soc = main.v.soc;
   const fresh = stationFresh(v);
-  const low = v.soc <= LOW;
+  const low = soc <= LOW;
   const trend = socTrend(samples, v);
   const sub = !fresh
-    ? `станцію не чути з ${v.socSeen == null ? "—" : time(v.socSeen)}`
+    ? staleText(main.id, v.socSeen)
     : trend.dir === "down"
       ? trend.eta ? `вистачить на ≈ ${dur(trend.eta)}` : null
       : trend.dir === "up"
         ? trend.eta ? `повна через ≈ ${dur(trend.eta)}` : null
         : null;
-  const level = Math.max(0, Math.min(100, v.soc));
+  const level = Math.max(0, Math.min(100, soc));
   return (
     <section
       className={`card station${low ? " low" : ""}${fresh ? "" : " stale"}${fresh && trend.dir === "up" ? " charging" : ""}`}
       style={{ "--d": 1 } as CSSProperties}
-      aria-label="Зарядна станція"
+      aria-label={`Зарядна станція ${main.name}`}
     >
       <div className="station-row">
         <div>
-          <p className="eyebrow">Зарядна станція</p>
+          <p className="eyebrow">Станція {main.name}</p>
           <p className="station-value">
-            <span className="num" key={v.soc}>
-              {v.soc}
+            <span className="num" key={soc}>
+              {soc}
             </span>
             <span className="pct">%</span>
             {fresh && trend.dir === "up" && <ArrowUp size={22} className="trend up" />}
             {fresh && trend.dir === "down" && <ArrowDown size={22} className="trend down" />}
           </p>
         </div>
-        <div className="battery" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={v.soc} aria-label="Заряд станції">
+        <div className="battery" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={soc} aria-label={`Заряд станції ${main.name}`}>
           <span className="battery-fill" style={{ width: `${level}%` }} />
           {fresh && trend.dir === "up" && <Bolt size={20} className="battery-bolt" />}
         </div>
@@ -61,6 +75,16 @@ export function Battery({ v, samples }: { v: View; samples: SocSample[] }) {
           {sub}
         </p>
       )}
+      {rest.map(other => {
+        const ok = stationFresh(other.v);
+        return (
+          <p className={`station-other${ok ? "" : " stale"}`} key={other.id}>
+            <span>{other.name}</span>
+            <b>{other.v.soc}%</b>
+            {!ok && <span>{staleText(other.id, other.v.socSeen)}</span>}
+          </p>
+        );
+      })}
     </section>
   );
 }
@@ -68,8 +92,14 @@ export function Battery({ v, samples }: { v: View; samples: SocSample[] }) {
 const PAD = { l: 36, r: 14, t: 14, b: 28 };
 const PH = 140;
 
-/** Заряд за останню добу (або з першого запису): плавна лінія, під нею заливка, позаду — відключення. */
-export function SocChart({ samples, outages, v }: { samples: SocSample[]; outages: Segment[]; v: View }) {
+/**
+ * Заряд першої станції зі списку `stations` за останню добу (або з першого запису): плавна лінія,
+ * під нею заливка, позаду — відключення. `samples` — історія саме цієї станції.
+ */
+export function SocChart({ samples, outages, v: page }: { samples: SocSample[]; outages: Segment[]; v: View }) {
+  const main = stations(page)[0];
+  const v = main?.v ?? page;
+  const name = main?.name ?? "";
   const [w, setW] = useState(0);
   const [at, setAt] = useState<number | null>(null);
   const ro = useRef<ResizeObserver | null>(null);
@@ -112,9 +142,9 @@ export function SocChart({ samples, outages, v }: { samples: SocSample[]; outage
   const tipX = at === null ? 0 : Math.max(PAD.l, Math.min(PAD.l + iw - tipW, x(at) - tipW / 2));
 
   return (
-    <section className="card soc" style={{ "--d": 3 } as CSSProperties} aria-label="Заряд станції">
+    <section className="card soc" style={{ "--d": 3 } as CSSProperties} aria-label={`Заряд станції ${name}`}>
       <div className="card-head">
-        <h2>Заряд станції</h2>
+        <h2>Заряд {name}</h2>
         {sub && <span className="card-sub">{sub}</span>}
       </div>
       {pts.length < 2 ? (
@@ -129,7 +159,7 @@ export function SocChart({ samples, outages, v }: { samples: SocSample[]; outage
           onPointerCancel={() => setAt(null)}
         >
           {w > 0 && (
-            <svg width={w} height={PAD.t + PH + PAD.b} role="img" aria-label={`Заряд станції зараз ${v.soc}%`}>
+            <svg width={w} height={PAD.t + PH + PAD.b} role="img" aria-label={`Заряд станції ${name} зараз ${v.soc}%`}>
               <defs>
                 <linearGradient id="soc-fill" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0" style={{ stopColor: "var(--accent)", stopOpacity: 0.32 }} />

@@ -48,7 +48,7 @@
 static const char *TAG = "hub_reader";
 
 #ifndef FW_VERSION
-#define FW_VERSION "0.5.0"
+#define FW_VERSION "0.6.2"
 #endif
 #define HUB_NODE_ID 2 // номер, під яким плата додала хаб (tools/hub_pair.py)
 
@@ -68,7 +68,7 @@ static const char *TAG = "hub_reader";
 #define NONE INT32_MIN
 
 // Монітор світла (power_monitor.cpp): 0 — «тінь», плата лише міряє й показує результат у GET /info;
-// 1 — сама надсилає стан світла й заряд станції на POST /report замість окремої плати-монітора.
+// 1 — сама надсилає стан світла й заряд станцій на POST /report замість окремої плати-монітора.
 // Вмикати 1 лише тоді, коли стару плату-монітор вимкнено: два джерела звітів заважали б одне одному.
 #ifndef POWER_REPORT
 #define POWER_REPORT 0
@@ -86,6 +86,13 @@ static const char *TAG = "hub_reader";
 #define RETRY_GAP_MS (30 * 1000)         // пауза після невдалого звіту
 #define JUMP_TEMP 50                     // 0,5 °C
 #define JUMP_HUM 300                     // 3 %
+
+// Сторожовий таймер задач: якщо задача звітів не озивається стільки часу, плата перезапускається.
+// Один звіт по HTTPS у найгіршому разі триває близько хвилини (DNS, з'єднання, рукостискання, відповідь —
+// кожен крок зі своїм тайм-аутом), тому менше не можна. Задається тут, а не в налаштуваннях збірки:
+// там дозволено щонайбільше 60 с, і до версії 0.6.0 значення 90 мовчки замінювалось типовими 5 с —
+// плата перезапускалась щоразу, коли звіт тривав довше за 5 с.
+#define TASK_WDT_MS (90 * 1000)
 
 // Запобіжні перезапуски: якщо щось зависло так, що саме не відновлюється.
 #define RESTART_WITHOUT_WIFI_MS (15 * 60 * 1000)
@@ -321,11 +328,12 @@ static void reporter_task(void *arg)
     bool pw_sent_power = true;
     bool pw_attempted = false;
     int pw_sent_soc = -1;
+    int pw_sent_msoc = -1;
     uint32_t pw_last_beat = 0;
     uint32_t pw_last_attempt = 0;
 #endif
 
-    esp_task_wdt_add(nullptr); // якщо ця задача зависне довше за CONFIG_ESP_TASK_WDT_TIMEOUT_S, плата перезапуститься
+    esp_task_wdt_add(nullptr); // якщо ця задача зависне довше за TASK_WDT_MS, плата перезапуститься
 
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
@@ -391,14 +399,14 @@ static void reporter_task(void *arg)
         }
 
 #if POWER_REPORT
-        // Звіт про світло: одразу при зміні стану світла чи заряду станції, без змін — раз на хвилину.
+        // Звіт про світло: одразу при зміні стану світла чи заряду однієї зі станцій, без змін — раз на хвилину.
         // Іде тією самою задачею, що й звіт клімату: два шифровані з'єднання водночас не відкриваються.
         {
             power_state_t ps;
             power_monitor_get(&ps);
             const bool due = ps.enabled && ps.known &&
                              (!pw_sent_once || ps.power != pw_sent_power || ps.soc != pw_sent_soc ||
-                              now - pw_last_beat >= POWER_HEARTBEAT_MS);
+                              ps.msoc != pw_sent_msoc || now - pw_last_beat >= POWER_HEARTBEAT_MS);
             if (due && (!pw_attempted || now - pw_last_attempt >= 5000)) {
                 int level = 0;
                 const bool has_rssi = wifi_associated(&level);
@@ -413,17 +421,24 @@ static void reporter_task(void *arg)
                     n += snprintf(pw_body + n, sizeof(pw_body) - n, ",\"soc\":%d,\"socAge\":%" PRIu32 ",\"socRssi\":%d",
                                   ps.soc, (now - ps.soc_ms) / 1000, ps.soc_rssi);
                 }
+                // Станція Marstek (заряд прочитано в локальній мережі): так само, лише свіже значення.
+                if (ps.msoc >= 0 && now - ps.msoc_ms < SOC_MAX_AGE_MS) {
+                    n += snprintf(pw_body + n, sizeof(pw_body) - n, ",\"msoc\":%d,\"msocAge\":%" PRIu32, ps.msoc,
+                                  (now - ps.msoc_ms) / 1000);
+                }
                 snprintf(pw_body + n, sizeof(pw_body) - n, "}");
                 pw_attempted = true;
                 pw_last_attempt = now;
                 const int status = post_json(REPORT_URL, "Bearer " DEVICE_TOKEN, pw_body, &response);
                 esp_task_wdt_reset();
-                printf("hub_reader: світло %s, заряд %d%%: HTTP %d\n", ps.power ? "є" : "немає", ps.soc, status);
+                printf("hub_reader: світло %s, заряд EcoFlow %d%%, Marstek %d%%: HTTP %d\n", ps.power ? "є" : "немає",
+                       ps.soc, ps.msoc, status);
                 pw_fails = status == 200 ? 0 : pw_fails + 1;
                 if (status == 200) {
                     pw_sent_once = true;
                     pw_sent_power = ps.power;
                     pw_sent_soc = ps.soc;
+                    pw_sent_msoc = ps.msoc;
                     pw_last_beat = now;
                     report_ok = now_ms();
                 }
@@ -526,6 +541,19 @@ extern "C" void app_main()
     }
 #endif
 #endif
+
+    {
+        // Той самий сторожовий таймер, що його запускає система, але з потрібним тайм-аутом (див. TASK_WDT_MS).
+        esp_task_wdt_config_t wdt = {};
+        wdt.timeout_ms = TASK_WDT_MS;
+        wdt.idle_core_mask = 1; // як і в збірці: стежити ще й за тим, що ядро взагалі доходить до простою
+        wdt.trigger_panic = true;
+        if (esp_task_wdt_reconfigure(&wdt) == ESP_OK) {
+            ota_info_wdt_s = TASK_WDT_MS / 1000;
+        } else {
+            printf("hub_reader: сторожовий таймер лишився з тайм-аутом збірки\n");
+        }
+    }
 
     status_led_start(); // одразу: «запуск» видно білим миганням ще до появи мережі
     xTaskCreate(reporter_task, "reporter", 10240, nullptr, 3, &s_reporter);
