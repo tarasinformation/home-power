@@ -48,7 +48,7 @@
 static const char *TAG = "hub_reader";
 
 #ifndef FW_VERSION
-#define FW_VERSION "0.6.2"
+#define FW_VERSION "0.6.5"
 #endif
 #define HUB_NODE_ID 2 // номер, під яким плата додала хаб (tools/hub_pair.py)
 
@@ -93,6 +93,17 @@ static const char *TAG = "hub_reader";
 // там дозволено щонайбільше 60 с, і до версії 0.6.0 значення 90 мовчки замінювалось типовими 5 с —
 // плата перезапускалась щоразу, коли звіт тривав довше за 5 с.
 #define TASK_WDT_MS (90 * 1000)
+
+// Розведення в часі (з версії 0.6.3). Шифроване з'єднання із сайтом і відновлення сесії з хабом беруть
+// по кілька десятків кілобайтів пам'яті кожне; коли після повернення Wi-Fi вони збігалися, вільної пам'яті
+// лишалося 17–18 КБ (19–20.12.2026). Тому звіт на сайт не починається:
+//  - поки після повернення Wi-Fi не минуло WIFI_SETTLE_MS (стек Matter першим відновлює свої з'єднання);
+//  - поки після запуску нової підписки не минуло SUB_SETTLE_MS або не прийшли перші покази з хаба;
+//  - поки вільної пам'яті менше за HEAP_FOR_TLS (у спокої вільно близько 117 КБ, звіт бере близько 43 КБ).
+// Звіт лише відкладається на секунди; якщо пам'яті бракує довго, спрацює запобіжник «пів години без звіту».
+#define WIFI_SETTLE_MS (10 * 1000)
+#define SUB_SETTLE_MS (10 * 1000)
+#define HEAP_FOR_TLS (80 * 1024)
 
 // Запобіжні перезапуски: якщо щось зависло так, що саме не відновлюється.
 #define RESTART_WITHOUT_WIFI_MS (15 * 60 * 1000)
@@ -313,6 +324,10 @@ static void reporter_task(void *arg)
     uint32_t last_full = 0;
     uint32_t last_attempt = 0;
     bool was_online = false;
+    bool wifi_was = true;
+    uint32_t wifi_hold_until = started; // до цього часу звіти чекають (див. WIFI_SETTLE_MS)
+    uint32_t sub_hold_until = started;  // те саме після запуску підписки (SUB_SETTLE_MS)
+    bool heap_low = false;
     bool sent_any = false;
     bool attempted = false;
     bool want_full = true;
@@ -341,11 +356,16 @@ static void reporter_task(void *arg)
         const uint32_t now = now_ms();
 
         // Запобіжники. Кожен лічить час від останнього «все гаразд» у своїй ланці.
-        if (wifi_associated(nullptr)) {
+        const bool wifi = wifi_associated(nullptr);
+        if (wifi) {
+            if (!wifi_was) {
+                wifi_hold_until = now + WIFI_SETTLE_MS;
+            }
             wifi_seen = now;
         } else if (now - wifi_seen > RESTART_WITHOUT_WIFI_MS) {
             restart("15 хв без Wi-Fi");
         }
+        wifi_was = wifi;
         if (ota_pending_verify() && now - started > OTA_CONFIRM_WITHIN_MS) {
             restart("нова прошивка не підтвердила себе, відкат");
         }
@@ -392,10 +412,23 @@ static void reporter_task(void *arg)
             s_sub_active = true;
             next_subscribe = now + backoff;
             backoff = backoff * 2 > SUB_BACKOFF_MAX_MS ? SUB_BACKOFF_MAX_MS : backoff * 2;
+            sub_hold_until = now + SUB_SETTLE_MS;
             chip::DeviceLayer::PlatformMgr().ScheduleWork(start_subscription, 0);
         }
         if (now - report_ok > RESTART_WITHOUT_REPORT_MS) {
             restart("пів години без вдалого звіту на сайт");
+        }
+
+        // Чи можна зараз починати шифроване з'єднання із сайтом (див. «Розведення в часі» вгорі).
+        bool may_report = (int32_t)(now - wifi_hold_until) >= 0 && (hub || (int32_t)(now - sub_hold_until) >= 0);
+        if (may_report && esp_get_free_heap_size() < HEAP_FOR_TLS) {
+            may_report = false;
+            if (!heap_low) {
+                ota_info_heap_holds++; // рахуємо випадки, а не секунди
+            }
+            heap_low = true;
+        } else if (may_report) {
+            heap_low = false;
         }
 
 #if POWER_REPORT
@@ -407,7 +440,7 @@ static void reporter_task(void *arg)
             const bool due = ps.enabled && ps.known &&
                              (!pw_sent_once || ps.power != pw_sent_power || ps.soc != pw_sent_soc ||
                               ps.msoc != pw_sent_msoc || now - pw_last_beat >= POWER_HEARTBEAT_MS);
-            if (due && (!pw_attempted || now - pw_last_attempt >= 5000)) {
+            if (due && may_report && (!pw_attempted || now - pw_last_attempt >= 5000)) {
                 int level = 0;
                 const bool has_rssi = wifi_associated(&level);
                 // "ago": скільки секунд тому зник перший ping. Сервер записує початок відключення цим часом,
@@ -460,6 +493,10 @@ static void reporter_task(void *arg)
         const bool hum_jump = hum != NONE && (sent_hum == NONE || abs(hum - sent_hum) >= JUMP_HUM);
         const bool jump = hub && (temp_jump || hum_jump) && now - last_attempt >= DELTA_MIN_GAP_MS;
         if (!full_due && !jump) {
+            continue;
+        }
+        // Після звіту про світло пам'ять перевіряємо ще раз: він міг щойно закінчитись.
+        if (!may_report || esp_get_free_heap_size() < HEAP_FOR_TLS) {
             continue;
         }
 
