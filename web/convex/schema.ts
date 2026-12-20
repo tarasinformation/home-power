@@ -83,6 +83,29 @@ export default defineSchema({
     wind: v.union(v.number(), v.null()),
     precip: v.union(v.number(), v.null()),
     code: v.union(v.number(), v.null()),
+    // Звідки дані, якщо не з Open-Meteo: "met" — запасний прогноз MET Norway.
+    src: v.optional(v.literal("met")),
+  }),
+
+  /**
+   * Запасний прогноз погоди MET Norway: останній отриманий. У таблиці не більше одного документа.
+   * Поля описано в lib/home.ts (MetBackup).
+   */
+  weatherBackup: defineTable({
+    fetchedAt: v.number(),
+    expires: v.union(v.number(), v.null()),
+    lastModified: v.union(v.string(), v.null()),
+    triedAt: v.number(),
+    points: v.array(
+      v.object({
+        t: v.number(),
+        temp: v.number(),
+        hum: v.union(v.number(), v.null()),
+        wind: v.union(v.number(), v.null()),
+        precip: v.union(v.number(), v.null()),
+        code: v.union(v.number(), v.null()),
+      }),
+    ),
   }),
 
   /** Історія температури надворі, °C: запис раз на 15 хв. */

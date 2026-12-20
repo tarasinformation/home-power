@@ -3,7 +3,8 @@
 // Варіанти: ?case=silent (плата-читач мовчить), ?case=nohub (не чує хаб), ?case=few (мало даних),
 // ?case=none (плати-читача ще немає), ?case=noweather (без погоди надворі),
 // ?case=summer (літо: надворі то холодніше, то тепліше, ніж удома — лінії перетинаються),
-// ?case=heat (спека: надворі значно тепліше, шкала з розривом і лінія вулиці вгорі).
+// ?case=heat (спека: надворі значно тепліше, шкала з розривом і лінія вулиці вгорі),
+// ?case=met (погода із запасного джерела MET Norway: без «відчувається як», інший підпис джерела).
 // Станції: без параметра — картки й графіки обох, EcoFlow не чути; ?station=both (обидві свіжі),
 // ?station=silent (Marstek не відповідає), ?station=ecoflow (лише EcoFlow, як до прошивки 0.6.0 плати-читача).
 import { StrictMode } from "react";
@@ -91,7 +92,11 @@ function outAt(t: number): number {
 const outdoorSamples: OutdoorSample[] = [];
 for (let t = now - 26 * H; t <= now - 5 * MIN; t += 15 * MIN) outdoorSamples.push({ t, temp: outAt(t) });
 const weather: WeatherNow | null =
-  kind === "noweather" ? null : { t: now - 4 * MIN, temp: outAt(now), feels: outAt(now) - 3.9, hum: 80, wind: 2.6, precip: 0.3, code: 71 };
+  kind === "noweather"
+    ? null
+    : kind === "met"
+      ? { t: now - 4 * MIN, temp: outAt(now), feels: null, hum: 80, wind: 2.6, precip: 0.3, code: 68, src: "met" }
+      : { t: now - 4 * MIN, temp: outAt(now), feels: outAt(now) - 3.9, hum: 80, wind: 2.6, precip: 0.3, code: 71 };
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -386,6 +386,8 @@ export function deg(v: number): string {
 
 // ---------- погода надворі ----------
 // Джерело — відкритий API Open-Meteo (без ключа), його опитує бекенд за розкладом (convex/weather.ts).
+// Коли Open-Meteo відмовляє (ліміт запитів на адресу хостингу), бекенд бере погодинний прогноз
+// MET Norway — див. розділ «запасне джерело» нижче.
 
 /** Довша пауза між записами температури надворі лишається на графіку порожньою. */
 export const OUTDOOR_GAP_MS = 100 * 60 * 1000;
@@ -409,6 +411,8 @@ export type WeatherNow = {
   precip: number | null;
   /** Код погоди WMO. */
   code: number | null;
+  /** Звідки дані, якщо не з основного джерела: "met" — погодинний прогноз MET Norway. */
+  src?: "met";
 };
 
 /**
@@ -462,6 +466,8 @@ const WEATHER_TEXT: Record<number, string> = {
   65: "сильний дощ",
   66: "крижаний дощ",
   67: "крижаний дощ",
+  68: "дощ зі снігом",
+  69: "сильний дощ зі снігом",
   71: "невеликий сніг",
   73: "сніг",
   75: "сильний сніг",
@@ -475,6 +481,124 @@ const WEATHER_TEXT: Record<number, string> = {
   96: "гроза з градом",
   99: "гроза з градом",
 };
+
+// ---------- запасне джерело погоди: MET Norway ----------
+// Locationforecast 2.0 (api.met.no), формат compact: properties.timeseries[] з кроком годину, час у UTC;
+// миттєві значення в data.instant.details, опади й значок на наступну годину — в data.next_1_hours.
+// Умови служби: підпис запиту (User-Agent) з назвою застосунку й контактом, координати не більше
+// 4 знаків після коми, однаковий запит поза Скандинавією — не частіше ніж раз на 3 години й не раніше
+// часу із заголовка Expires. «Відчувається як» у цьому форматі немає.
+
+/** Точка погодинного прогнозу MET. */
+export type MetPoint = { t: number; temp: number; hum: number | null; wind: number | null; precip: number | null; code: number | null };
+
+/** Збережений прогноз MET: коли отримано, до якого часу служба просить не питати знову, і самі точки. */
+export type MetBackup = { fetchedAt: number; expires: number | null; lastModified: string | null; triedAt: number; points: MetPoint[] };
+
+/** Однаковий запит до MET не частіше, ніж раз на стільки. */
+export const MET_MIN_REFETCH_MS = 3 * 3600_000;
+/** Після невдалої спроби наступна не раніше, ніж за стільки. */
+export const MET_RETRY_MS = 30 * 60_000;
+/** Скільки прогнозу наперед зберігаємо. */
+const MET_AHEAD_MS = 30 * 3600_000;
+const QUARTER_MS = 15 * 60_000;
+
+/**
+ * Значок погоди MET (`symbol_code`, наприклад "partlycloudy_night", "lightrainshowers_day",
+ * "heavysnowandthunder") → код WMO, яким користується сторінка. Незнайомий значок → null.
+ */
+export function metCode(symbol: unknown): number | null {
+  if (typeof symbol !== "string") return null;
+  const s = symbol.replace(/_(day|night|polartwilight)$/, "");
+  if (s.includes("thunder")) return 95;
+  const heavy = s.startsWith("heavy");
+  const light = s.startsWith("light");
+  const showers = s.includes("showers");
+  if (s.includes("sleet")) return heavy ? 69 : 68;
+  if (s.includes("snow")) return showers ? (heavy ? 86 : 85) : heavy ? 75 : light ? 71 : 73;
+  if (s.includes("rain")) return showers ? (heavy ? 82 : light ? 80 : 81) : heavy ? 65 : light ? 61 : 63;
+  if (s === "clearsky") return 0;
+  if (s === "fair") return 1;
+  if (s === "partlycloudy") return 2;
+  if (s === "cloudy") return 3;
+  if (s === "fog") return 45;
+  return null;
+}
+
+/**
+ * Розбирає відповідь MET у точки від двох годин тому до MET_AHEAD_MS наперед від `now`.
+ * Повертає null, якщо відповідь не схожа на очікувану або придатних точок немає.
+ */
+export function parseMet(body: unknown, now: number): MetPoint[] | null {
+  const props = (body as { properties?: unknown } | null)?.properties as { timeseries?: unknown } | undefined;
+  const series = props?.timeseries;
+  if (!Array.isArray(series)) return null;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const points: MetPoint[] = [];
+  for (const entry of series) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const e = entry as { time?: unknown; data?: Record<string, { details?: Record<string, unknown>; summary?: Record<string, unknown> } | undefined> };
+    const t = typeof e.time === "string" ? Date.parse(e.time) : NaN;
+    const details = e.data?.instant?.details;
+    const temp = num(details?.air_temperature);
+    if (!Number.isFinite(t) || temp === null || temp < -90 || temp > 70) continue;
+    if (t < now - 2 * 3600_000 || t > now + MET_AHEAD_MS) continue;
+    const hum = num(details?.relative_humidity);
+    const wind = num(details?.wind_speed);
+    const hour = e.data?.next_1_hours ?? e.data?.next_6_hours;
+    const precip = e.data?.next_1_hours ? num(e.data.next_1_hours.details?.precipitation_amount) : null;
+    points.push({
+      t,
+      temp: round1(temp),
+      hum: hum === null ? null : Math.round(hum),
+      wind: wind === null ? null : round1(wind),
+      precip: precip === null ? null : round1(precip),
+      code: metCode(hour?.summary?.symbol_code),
+    });
+  }
+  points.sort((a, b) => a.t - b.t);
+  return points.length ? points : null;
+}
+
+/** Чи час знову питати MET: минули і три години, і час Expires; після невдачі — не раніше ніж за пів години. */
+export function metDue(backup: MetBackup | null, now: number): boolean {
+  if (!backup) return true;
+  if (now - backup.triedAt < MET_RETRY_MS) return false;
+  return now >= Math.max(backup.fetchedAt + MET_MIN_REFETCH_MS, backup.expires ?? 0);
+}
+
+/**
+ * Погода на момент `now` із погодинного прогнозу: температура, вологість і вітер — лінійно між
+ * сусідніми годинами, опади й значок — поточної години. Час округлено до чверті години.
+ * Повертає null, якщо прогноз цієї години не покриває.
+ */
+export function metNow(points: MetPoint[], now: number): WeatherNow | null {
+  const t = Math.floor(now / QUARTER_MS) * QUARTER_MS;
+  let a: MetPoint | null = null;
+  let b: MetPoint | null = null;
+  for (const p of points) {
+    if (p.t <= t) a = p;
+    else {
+      b = p;
+      break;
+    }
+  }
+  if (!a || t - a.t > 3600_000) return null; // у прогнозі немає поточної години
+  const k = b && b.t - a.t <= 3 * 3600_000 ? (t - a.t) / (b.t - a.t) : 0;
+  const mix = (x: number | null, y: number | null | undefined) => (x === null ? null : y == null || k === 0 ? x : x + (y - x) * k);
+  const hum = mix(a.hum, b?.hum);
+  const wind = mix(a.wind, b?.wind);
+  return {
+    t,
+    temp: round1(mix(a.temp, b?.temp)!),
+    feels: null,
+    hum: hum === null ? null : Math.round(hum),
+    wind: wind === null ? null : round1(wind),
+    precip: a.precip,
+    code: a.code,
+    src: "met",
+  };
+}
 
 /** Погода словами за кодом WMO або null, якщо код невідомий. */
 export function weatherText(code: number | null): string | null {

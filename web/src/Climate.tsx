@@ -119,7 +119,16 @@ export function Climate({
       )}
       {weather && (
         <p className="climate-credit">
-          Погода: <a href="https://open-meteo.com/">Open-Meteo</a>
+          {/* Запасне джерело вмикається, коли основне не відповідає; на графіку можуть бути дані обох. */}
+          Погода:{" "}
+          {weather.src === "met" ? (
+            <>
+              прогноз <a href="https://www.met.no/en">MET Norway</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>),{" "}
+              <a href="https://open-meteo.com/">Open-Meteo</a>
+            </>
+          ) : (
+            <a href="https://open-meteo.com/">Open-Meteo</a>
+          )}
         </p>
       )}
     </section>

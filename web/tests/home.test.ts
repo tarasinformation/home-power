@@ -11,7 +11,15 @@ import {
   deg,
   outdoorLine,
   parseHome,
+  metCode,
+  metDue,
+  metNow,
+  parseMet,
   parseOpenMeteo,
+  MET_MIN_REFETCH_MS,
+  MET_RETRY_MS,
+  type MetBackup,
+  type MetPoint,
   tempScale,
   valueAt,
   weatherFresh,
@@ -362,4 +370,118 @@ test("діагностика плати: час запуску рахуєтьс�
   assert.equal(crashed(1), false);
   assert.equal(crashed(3), false);
   assert.equal(crashed(null), false);
+});
+
+// ---------- запасне джерело погоди: MET Norway ----------
+
+test("metCode: усі значки MET перекладаються в коди WMO, якими користується сторінка", () => {
+  // Повний перелік із legend.csv сховища metno/weathericons (41 значок), з помилками написання, як у службі.
+  const legend: Record<string, number> = {
+    clearsky: 0, fair: 1, partlycloudy: 2, cloudy: 3, fog: 45,
+    lightrain: 61, rain: 63, heavyrain: 65,
+    lightrainshowers: 80, rainshowers: 81, heavyrainshowers: 82,
+    lightsleet: 68, sleet: 68, heavysleet: 69,
+    lightsleetshowers: 68, sleetshowers: 68, heavysleetshowers: 69,
+    lightsnow: 71, snow: 73, heavysnow: 75,
+    lightsnowshowers: 85, snowshowers: 85, heavysnowshowers: 86,
+    lightrainandthunder: 95, rainandthunder: 95, heavyrainandthunder: 95,
+    lightrainshowersandthunder: 95, rainshowersandthunder: 95, heavyrainshowersandthunder: 95,
+    lightsleetandthunder: 95, sleetandthunder: 95, heavysleetandthunder: 95,
+    lightssleetshowersandthunder: 95, sleetshowersandthunder: 95, heavysleetshowersandthunder: 95,
+    lightsnowandthunder: 95, snowandthunder: 95, heavysnowandthunder: 95,
+    lightssnowshowersandthunder: 95, snowshowersandthunder: 95, heavysnowshowersandthunder: 95,
+  };
+  assert.equal(Object.keys(legend).length, 41);
+  for (const [symbol, code] of Object.entries(legend)) {
+    assert.equal(metCode(symbol), code, symbol);
+    // Кожен код має текст для картки.
+    assert.ok(weatherText(code), `${symbol} → ${code}`);
+  }
+  // Варіанти дня, ночі й полярних сутінків — той самий код.
+  assert.equal(metCode("partlycloudy_night"), 2);
+  assert.equal(metCode("clearsky_day"), 0);
+  assert.equal(metCode("lightsnowshowers_polartwilight"), 85);
+  // Незнайоме й не рядок — без коду, а не вигаданий.
+  for (const bad of ["", "tornado", "cloudy_evening", null, undefined, 3, {}]) assert.equal(metCode(bad), null);
+});
+
+/** Відповідь MET у форматі compact: погодинні точки від `from`. */
+const met = (from: number, temps: (number | null)[], extra: Record<string, unknown> = {}) => ({
+  type: "Feature",
+  properties: {
+    meta: { updated_at: new Date(from).toISOString(), units: { air_temperature: "celsius" } },
+    timeseries: temps.map((temp, i) => ({
+      time: new Date(from + i * 60 * MIN).toISOString().replace(".000Z", "Z"),
+      data: {
+        instant: { details: { ...(temp === null ? {} : { air_temperature: temp }), relative_humidity: 90.4 + i, wind_speed: 2.44 + i, ...extra } },
+        next_1_hours: { summary: { symbol_code: i % 2 ? "lightsnow" : "cloudy" }, details: { precipitation_amount: i * 0.26 } },
+      },
+    })),
+  },
+});
+
+test("parseMet: погодинні точки з округленням; сміття й далекі години відкидаються", () => {
+  const points = parseMet(met(T0 - 60 * MIN, [3.24, 3.16, null, 2.96]), T0);
+  assert.deepEqual(points, [
+    { t: T0 - 60 * MIN, temp: 3.2, hum: 90, wind: 2.4, precip: 0, code: 3 },
+    { t: T0, temp: 3.2, hum: 91, wind: 3.4, precip: 0.3, code: 71 },
+    { t: T0 + 120 * MIN, temp: 3, hum: 93, wind: 5.4, precip: 0.8, code: 71 },
+  ]);
+  // Точки давніші за дві години й далі ніж на 30 годин наперед не зберігаються.
+  const long = parseMet(met(T0 - 5 * 60 * MIN, Array.from({ length: 60 }, () => 1)), T0)!;
+  assert.equal(long[0].t, T0 - 120 * MIN);
+  assert.equal(long[long.length - 1].t, T0 + 30 * 60 * MIN);
+  // Без next_1_hours (далекі години у справжній відповіді): значок із next_6_hours, опадів немає.
+  const far = met(T0, [5]);
+  const data = far.properties.timeseries[0].data as Record<string, unknown>;
+  data.next_6_hours = { summary: { symbol_code: "rain" }, details: { precipitation_amount: 4 } };
+  delete data.next_1_hours;
+  assert.deepEqual(parseMet(far, T0), [{ t: T0, temp: 5, hum: 90, wind: 2.4, precip: null, code: 63 }]);
+  // Не та відповідь або жодної придатної точки — null.
+  for (const bad of [null, "x", {}, { properties: {} }, { properties: { timeseries: "x" } }, met(T0, [null, 999]), met(T0 + 40 * 60 * MIN, [1])]) {
+    assert.equal(parseMet(bad, T0), null);
+  }
+  const noTime = met(T0, [1]);
+  (noTime.properties.timeseries[0] as { time: unknown }).time = "вчора";
+  assert.equal(parseMet(noTime, T0), null);
+});
+
+test("metNow: погода на зараз із погодинного прогнозу, з позначкою джерела", () => {
+  const points: MetPoint[] = [
+    { t: T0, temp: 2, hum: 80, wind: 1, precip: 0.2, code: 71 },
+    { t: T0 + 60 * MIN, temp: 4, hum: 90, wind: 3, precip: 0, code: 3 },
+    { t: T0 + 120 * MIN, temp: 4, hum: null, wind: null, precip: null, code: null },
+  ];
+  // Рівно на годині — значення цієї години; «відчувається як» у MET немає.
+  assert.deepEqual(metNow(points, T0), { t: T0, temp: 2, feels: null, hum: 80, wind: 1, precip: 0.2, code: 71, src: "met" });
+  // Усередині години: час округлено вниз до чверті, температура, вологість і вітер — між сусідніми годинами.
+  assert.deepEqual(metNow(points, T0 + 37 * MIN), { t: T0 + 30 * MIN, temp: 3, feels: null, hum: 85, wind: 2, precip: 0.2, code: 71, src: "met" });
+  // Сусідня година без вологості й вітру: лишаються значення поточної.
+  assert.deepEqual(metNow(points, T0 + 90 * MIN), { t: T0 + 90 * MIN, temp: 4, feels: null, hum: 90, wind: 3, precip: 0, code: 3, src: "met" });
+  // Остання точка годиться ще годину, далі прогнозу немає.
+  assert.equal(metNow(points, T0 + 180 * MIN)!.temp, 4);
+  assert.equal(metNow(points, T0 + 181 * MIN + 14 * MIN), null);
+  // До першої точки й без точок — null.
+  assert.equal(metNow(points, T0 - 1), null);
+  assert.equal(metNow([], T0), null);
+  // Пропуск у прогнозі понад три години: без інтерполяції через пропуск.
+  const gap: MetPoint[] = [points[0], { ...points[1], t: T0 + 6 * 60 * MIN }];
+  assert.equal(metNow(gap, T0 + 30 * MIN)!.temp, 2);
+});
+
+test("metDue: MET питаємо не частіше, ніж дозволяє служба", () => {
+  const backup: MetBackup = { fetchedAt: T0, expires: T0 + 12 * MIN, lastModified: null, triedAt: 0, points: [] };
+  assert.equal(metDue(null, T0), true);
+  // Три години від останнього запиту, навіть якщо Expires уже минув.
+  assert.equal(metDue(backup, T0 + 13 * MIN), false);
+  assert.equal(metDue(backup, T0 + MET_MIN_REFETCH_MS - 1), false);
+  assert.equal(metDue(backup, T0 + MET_MIN_REFETCH_MS), true);
+  // Expires пізніший за три години — чекаємо його.
+  const late = { ...backup, expires: T0 + 4 * 60 * MIN };
+  assert.equal(metDue(late, T0 + MET_MIN_REFETCH_MS), false);
+  assert.equal(metDue(late, T0 + 4 * 60 * MIN), true);
+  // Після невдалої спроби — пауза, навіть коли прогнозу ще не було жодного разу.
+  const failed: MetBackup = { fetchedAt: 0, expires: null, lastModified: null, triedAt: T0, points: [] };
+  assert.equal(metDue(failed, T0 + MET_RETRY_MS - 1), false);
+  assert.equal(metDue(failed, T0 + MET_RETRY_MS), true);
 });
